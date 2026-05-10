@@ -48,12 +48,8 @@
                             <label asp-for="ProductType" class="form-label">Product Type</label>
                             <div class="input-group">
                                 <span class="input-group-text"><i class="bi bi-list"></i></span>
-                                <select asp-for="ProductType" class="form-control" required>
+                                <select asp-for="ProductType" class="form-control" asp-items="@(new SelectList(ViewBag.ProductTypes))" required>
                                     <option value="">Select Type</option>
-                                    <option value="Apparel">Apparel</option>
-                                    <option value="Parts">Parts</option>
-                                    <option value="Equipment">Equipment</option>
-                                    <option value="Motor">Motor</option>
                                 </select>
                             </div>
                             <div class="invalid-feedback">Please select a product type.</div>

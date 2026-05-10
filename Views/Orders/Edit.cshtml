@@ -58,7 +58,7 @@
                                 </td>
                                 <td>R @Model.OrderProducts[i].SalesPrice.ToString("0.00")</td>
                                 <td>
-                                    <span class="total-price" data-index="@i">
+                                    <span class="total-price" data-price="@Model.OrderProducts[i].SalesPrice.ToString("0.00")" data-index="@i">
                                         R @(Model.OrderProducts[i].SalesPrice * Model.OrderProducts[i].Quantity).ToString("0.00")
                                     </span>
                                 </td>
@@ -106,10 +106,10 @@
         function updateLineTotal(event) {
             const input = event.target;
             const row = input.closest('tr');
-            const price = parseFloat(row.querySelector('.total-price').innerText.replace('R', ''));
-            const quantity = parseInt(input.value);
-            const total = price * quantity;
-            row.querySelector('.total-price').innerText = `R ${total.toFixed(2)}`;
+            const priceSpan = row.querySelector('.total-price');
+            const unitPrice = parseFloat(priceSpan.dataset.price);
+            const quantity = parseInt(input.value) || 0;
+            priceSpan.innerText = `R ${(unitPrice * quantity).toFixed(2)}`;
             updateTotalAmount();
         }
 
