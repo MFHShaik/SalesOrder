@@ -1,24 +1,36 @@
-﻿@using System.Globalization
-
+@using System.Globalization
 @model IEnumerable<SalesOrders.Models.OrdersDto>
 
 @{
     ViewData["Title"] = "Orders";
-    var southAfricaCulture = new CultureInfo("en-ZA"); // South African Rand (ZAR) culture
+    var southAfricaCulture = new CultureInfo("en-ZA");
+    int currentPage = (int)ViewData["CurrentPage"];
+    int totalPages = (int)ViewData["TotalPages"];
 }
 
 <h1>Orders</h1>
+
+@if (TempData["SuccessMessage"] != null)
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        @TempData["SuccessMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
 
 <p>
     <a asp-action="Create" class="btn btn-primary">Create New Order</a>
 </p>
 
-<!-- Search Form -->
 @using (Html.BeginForm("Index", "Orders", FormMethod.Get))
 {
     <div class="input-group mb-3">
-        <input type="text" name="searchTerm" value="@ViewData["CurrentFilter"]" class="form-control" placeholder="Search orders by ID, Customer Name, or Date" />
+        <input type="text" name="searchTerm" value="@ViewData["CurrentFilter"]" class="form-control" placeholder="Search by ID, Customer Name, or Status" />
         <button class="btn btn-primary" type="submit">Search</button>
+        @if (!string.IsNullOrEmpty(ViewData["CurrentFilter"] as string))
+        {
+            <a asp-action="Index" class="btn btn-outline-secondary">Clear</a>
+        }
     </div>
 }
 
@@ -32,6 +44,7 @@
                 <th>Status</th>
                 <th>Total Amount</th>
                 <th>Actions</th>
+                <th></th>
             </tr>
         </thead>
         <tbody>
@@ -48,23 +61,20 @@
                                 @order.Status
                             </span>
                         </td>
-                        <!-- Use South African Rands (ZAR) currency format -->
                         <td>@order.TotalAmount.ToString("C", southAfricaCulture)</td>
                         <td>
                             @if (order.TotalAmount == 0)
                             {
-                                <!-- Add Products Button for orders with a total of 0 -->
-                                <a href="@Url.Action("AddProductsToOrder", "OrdersProduct", new { orderId = order.Id })" class="btn btn-primary">Add Products</a>
+                                <a href="@Url.Action("AddProductsToOrder", "OrdersProduct", new { orderId = order.Id })" class="btn btn-primary btn-sm">Add Products</a>
                             }
                             else
                             {
-                                <!-- View Details Button -->
-                                <a asp-action="Details" asp-route-id="@order.Id" class="btn btn-primary">View Details</a>
+                                <a asp-action="Details" asp-route-id="@order.Id" class="btn btn-info btn-sm">View Details</a>
                             }
                         </td>
                         <td>
-                            <a asp-action="Edit" asp-route-id="@order.Id" class="btn btn-warning">Edit</a>
-                            <a href="javascript:void(0);" onclick="confirmDelete('@order.Id');" class="btn btn-danger">Delete</a>
+                            <a asp-action="Edit" asp-route-id="@order.Id" class="btn btn-warning btn-sm">Edit</a>
+                            <a href="javascript:void(0);" onclick="confirmDelete('@order.Id');" class="btn btn-danger btn-sm">Delete</a>
                         </td>
                     </tr>
                 }
@@ -72,12 +82,32 @@
             else
             {
                 <tr>
-                    <td colspan="7" class="text-center">No orders available.</td>
+                    <td colspan="7" class="text-center">No orders found.</td>
                 </tr>
             }
         </tbody>
     </table>
 </div>
+
+@if (totalPages > 1)
+{
+    <nav aria-label="Orders pagination">
+        <ul class="pagination justify-content-center">
+            <li class="page-item @(currentPage == 1 ? "disabled" : "")">
+                <a class="page-link" href="@Url.Action("Index", new { page = currentPage - 1, searchTerm = ViewData["CurrentFilter"] })">Previous</a>
+            </li>
+            @for (int i = 1; i <= totalPages; i++)
+            {
+                <li class="page-item @(i == currentPage ? "active" : "")">
+                    <a class="page-link" href="@Url.Action("Index", new { page = i, searchTerm = ViewData["CurrentFilter"] })">@i</a>
+                </li>
+            }
+            <li class="page-item @(currentPage == totalPages ? "disabled" : "")">
+                <a class="page-link" href="@Url.Action("Index", new { page = currentPage + 1, searchTerm = ViewData["CurrentFilter"] })">Next</a>
+            </li>
+        </ul>
+    </nav>
+}
 
 <script>
     function confirmDelete(orderId) {
@@ -90,16 +120,13 @@
 @functions {
     public string GetStatusBadgeClass(string status)
     {
-        switch (status)
+        return status switch
         {
-            case "Pending":
-                return "bg-warning";
-            case "Completed":
-                return "bg-success";
-            case "Cancelled":
-                return "bg-danger";
-            default:
-                return "bg-secondary";
-        }
+            "Pending" => "bg-warning text-dark",
+            "Shipped" => "bg-primary",
+            "Completed" => "bg-success",
+            "Cancelled" => "bg-danger",
+            _ => "bg-secondary"
+        };
     }
 }

@@ -1,8 +1,10 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SalesOrders.Models;
 using SalesOrders.Services;
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -17,40 +19,51 @@ namespace SalesOrders.Controllers
             this.context = context;
         }
 
-        // List all orders
-        public IActionResult Index(string searchTerm)
+        public async Task<IActionResult> Index(string searchTerm, int page = 1)
         {
-            // Store the search term in ViewData to persist it in the search form
+            const int pageSize = 10;
             ViewData["CurrentFilter"] = searchTerm;
 
-            // Retrieve and filter orders based on the search term
-            var ordersQuery = context.Orders
+            var query = context.Orders.AsQueryable();
+
+            if (!string.IsNullOrEmpty(searchTerm))
+            {
+                var termLower = searchTerm.ToLower();
+                if (int.TryParse(searchTerm, out int searchId))
+                    query = query.Where(o =>
+                        o.Id == searchId ||
+                        o.CustomerName.ToLower().Contains(termLower) ||
+                        o.Status.ToLower().Contains(termLower));
+                else
+                    query = query.Where(o =>
+                        o.CustomerName.ToLower().Contains(termLower) ||
+                        o.Status.ToLower().Contains(termLower));
+            }
+
+            var totalCount = await query.CountAsync();
+            var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize));
+            page = Math.Max(1, Math.Min(page, totalPages));
+
+            var orders = await query
+                .OrderByDescending(o => o.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .Select(order => new OrdersDto
                 {
                     Id = order.Id,
                     CustomerName = order.CustomerName ?? "Unknown Customer",
                     OrderDate = order.OrderDate,
-                    Status = order.Status ?? "Pending",
+                    Status = order.Status ?? OrderStatus.Pending,
                     TotalAmount = order.TotalAmount
-                });
+                })
+                .ToListAsync();
 
-            // If a search term is provided, filter the orders
-            if (!string.IsNullOrEmpty(searchTerm))
-            {
-                ordersQuery = ordersQuery.Where(o =>
-                    o.Id.ToString().Contains(searchTerm) ||
-                    o.CustomerName.Contains(searchTerm) ||
-                    o.OrderDate.ToString().Contains(searchTerm) ||
-                    o.Status.Contains(searchTerm));
-            }
-
-            // Execute the query and return the filtered results
-            var orders = ordersQuery.ToList();
+            ViewData["TotalPages"] = totalPages;
+            ViewData["CurrentPage"] = page;
 
             return View(orders);
         }
 
-        // Show order creation form
         public IActionResult Create(int? Id)
         {
             var products = context.Products.Select(p => new ProductDto
@@ -61,15 +74,13 @@ namespace SalesOrders.Controllers
                 StockQuantity = p.StockQuantity
             }).ToList();
 
-            ViewBag.Products = new SelectList(products, "Id", "Name"); // Pass products as SelectList to the view
+            ViewBag.Products = new SelectList(products, "Id", "Name");
 
-            var ordersDto = new OrdersDto(); // Initialize OrdersDto
-
+            var ordersDto = new OrdersDto();
             if (!Id.HasValue)
             {
                 var lastOrder = context.Orders.OrderByDescending(o => o.Id).FirstOrDefault();
-                int newOrderId = (lastOrder != null) ? lastOrder.Id + 1 : 1; // Start from 1 if no orders exist
-                ordersDto.Id = newOrderId;
+                ordersDto.Id = (lastOrder?.Id ?? 0) + 1;
             }
             else
             {
@@ -84,44 +95,34 @@ namespace SalesOrders.Controllers
         public async Task<IActionResult> Create(OrdersDto ordersDto)
         {
             if (!ModelState.IsValid)
-            {
                 return View(ordersDto);
-            }
 
             var order = new Order
             {
                 CustomerName = ordersDto.CustomerName,
                 OrderDate = ordersDto.OrderDate,
-                Status = ordersDto.Status ?? "Pending",
-                TotalAmount = 0 // Initial TotalAmount
+                Status = ordersDto.Status ?? OrderStatus.Pending,
+                TotalAmount = 0
             };
 
             await context.Orders.AddAsync(order);
             await context.SaveChangesAsync();
 
-            TempData["OrderCreated"] = "Order created successfully";
+            TempData["SuccessMessage"] = "Order created successfully!";
             return RedirectToAction("Index");
         }
 
-        // Show the Edit form
         [HttpGet]
-        public IActionResult Edit(int id)
+        public async Task<IActionResult> Edit(int id)
         {
-            var order = context.Orders
+            var order = await context.Orders
                 .Include(o => o.OrdersProducts)
                 .ThenInclude(op => op.Product)
-                .FirstOrDefault(o => o.Id == id);
+                .FirstOrDefaultAsync(o => o.Id == id);
 
-            if (order == null)
-            {
-                return NotFound();
-            }
+            if (order == null) return NotFound();
 
-            var products = context.Products.ToList();
-            ViewBag.Products = new SelectList(products, "Id", "Name");
-
-            var statusOptions = new List<string> { "Pending", "Shipped", "Completed", "Cancelled" };
-            ViewBag.StatusOptions = new SelectList(statusOptions);
+            ViewBag.StatusOptions = new SelectList(OrderStatus.All);
 
             var orderDto = new OrdersDto
             {
@@ -146,109 +147,84 @@ namespace SalesOrders.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit(OrdersDto ordersDto)
         {
-            if (ModelState.IsValid)
+            if (!ModelState.IsValid)
             {
+                ViewBag.StatusOptions = new SelectList(OrderStatus.All);
                 return View(ordersDto);
             }
 
-            // Fetch the order and its products
-            var order = await context.Orders
-                .Include(o => o.OrdersProducts)
-                .ThenInclude(op => op.Product) // Include products to access stock
-                .FirstOrDefaultAsync(o => o.Id == ordersDto.Id);
-
-            if (order == null)
+            using var transaction = await context.Database.BeginTransactionAsync();
+            try
             {
-                return NotFound();
-            }
+                var order = await context.Orders
+                    .Include(o => o.OrdersProducts)
+                    .ThenInclude(op => op.Product)
+                    .FirstOrDefaultAsync(o => o.Id == ordersDto.Id);
 
-            // Update order details
-            order.CustomerName = ordersDto.CustomerName;
-            order.OrderDate = ordersDto.OrderDate;
-            order.Status = ordersDto.Status;
+                if (order == null) return NotFound();
 
-            // Recalculate total amount
-            decimal totalAmount = 0;
+                order.CustomerName = ordersDto.CustomerName;
+                order.OrderDate = ordersDto.OrderDate;
+                order.Status = ordersDto.Status;
 
-            // Iterate over the DTO products and update the corresponding order products
-            foreach (var dto in ordersDto.OrderProducts)
-            {
-                var existingOrderProduct = order.OrdersProducts.FirstOrDefault(p => p.ProductId == dto.ProductId);
+                var submittedIds = (ordersDto.OrderProducts ?? new List<OrdersProductDto>())
+                    .Select(p => p.ProductId).ToHashSet();
 
-                if (existingOrderProduct != null)
+                // Remove products no longer in the order and restore their stock
+                var toRemove = order.OrdersProducts.Where(op => !submittedIds.Contains(op.ProductId)).ToList();
+                foreach (var op in toRemove)
                 {
-                    // Adjust stock based on quantity changes
-                    var originalQuantity = existingOrderProduct.Quantity;
-                    var newQuantity = dto.Quantity;
-                    var difference = newQuantity - originalQuantity;
+                    op.Product.StockQuantity += op.Quantity;
+                    context.OrdersProducts.Remove(op);
+                }
 
-                    if (difference > 0)
+                decimal totalAmount = 0;
+
+                foreach (var dto in ordersDto.OrderProducts ?? new List<OrdersProductDto>())
+                {
+                    var existing = order.OrdersProducts.FirstOrDefault(p => p.ProductId == dto.ProductId);
+
+                    if (existing != null)
                     {
-                        // Reduce stock for increased quantity
-                        var product = await context.Products.FirstOrDefaultAsync(p => p.Id == dto.ProductId);
-                        if (product.StockQuantity < difference)
+                        var diff = dto.Quantity - existing.Quantity;
+                        if (diff > 0 && existing.Product.StockQuantity < diff)
+                            return BadRequest($"Not enough stock for {existing.Product.Name}. Available: {existing.Product.StockQuantity}, need {diff} more.");
+
+                        existing.Product.StockQuantity -= diff;
+                        existing.Quantity = dto.Quantity;
+                        totalAmount += existing.Quantity * existing.Product.SalesPrice;
+                    }
+                    else
+                    {
+                        var product = await context.Products.FindAsync(dto.ProductId);
+                        if (product == null || product.StockQuantity < dto.Quantity)
+                            return BadRequest($"Not enough stock for product. Available: {product?.StockQuantity ?? 0}, requested: {dto.Quantity}.");
+
+                        product.StockQuantity -= dto.Quantity;
+                        await context.OrdersProducts.AddAsync(new OrdersProduct
                         {
-                            return BadRequest($"Not enough stock for product {product.Name}. Available: {product.StockQuantity}, requested: {difference}.");
-                        }
-                        product.StockQuantity -= difference;
+                            OrderId = order.Id,
+                            ProductId = dto.ProductId,
+                            Quantity = dto.Quantity
+                        });
+                        totalAmount += dto.Quantity * product.SalesPrice;
                     }
-                    else if (difference < 0)
-                    {
-                        // Increase stock for decreased quantity
-                        var product = await context.Products.FirstOrDefaultAsync(p => p.Id == dto.ProductId);
-                        product.StockQuantity += Math.Abs(difference);
-                    }
-
-                    // Update the order product's quantity
-                    existingOrderProduct.Quantity = newQuantity;
-
-                    // Calculate total amount for this product
-                    totalAmount += existingOrderProduct.Quantity * existingOrderProduct.Product.SalesPrice;
-
-                    // Mark the order product as modified
-                    context.Entry(existingOrderProduct).State = EntityState.Modified;
                 }
-                else
-                {
-                    // Handle new products added to the order
-                    var product = await context.Products.FirstOrDefaultAsync(p => p.Id == dto.ProductId);
-                    if (product == null || product.StockQuantity < dto.Quantity)
-                    {
-                        return BadRequest($"Not enough stock for product {dto.ProductName}. Available: {product?.StockQuantity ?? 0}, requested: {dto.Quantity}.");
-                    }
 
-                    // Reduce the stock for the new product
-                    product.StockQuantity -= dto.Quantity;
+                order.TotalAmount = totalAmount;
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
 
-                    var newProduct = new OrdersProduct
-                    {
-                        ProductId = dto.ProductId,
-                        OrderId = order.Id,
-                        Quantity = dto.Quantity
-                    };
-                    await context.OrdersProducts.AddAsync(newProduct);
-
-                    // Calculate total amount for the new product
-                    totalAmount += newProduct.Quantity * product.SalesPrice;
-                }
+                TempData["SuccessMessage"] = "Order updated successfully!";
+                return RedirectToAction("Index");
             }
-
-            // Update the total amount for the order
-            order.TotalAmount = totalAmount;
-
-            // Explicitly mark the order as modified
-            context.Entry(order).State = EntityState.Modified;
-
-            // Save all changes to the database
-            await context.SaveChangesAsync();
-
-            TempData["SuccessMessage"] = "Order updated successfully!";
-            return RedirectToAction("Index");
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
         }
 
-
-
-        // GET: Orders/Delete
         [HttpGet]
         public async Task<IActionResult> Delete(int id)
         {
@@ -256,16 +232,10 @@ namespace SalesOrders.Controllers
                 .Include(o => o.OrdersProducts)
                 .FirstOrDefaultAsync(o => o.Id == id);
 
-            if (order == null)
-            {
-                return NotFound();
-            }
-
-            return View(order); 
+            if (order == null) return NotFound();
+            return View(order);
         }
 
-
-        // Confirm and delete order along with associated products
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteConfirmed(int id)
@@ -274,33 +244,18 @@ namespace SalesOrders.Controllers
                 .Include(o => o.OrdersProducts)
                 .FirstOrDefaultAsync(o => o.Id == id);
 
-            if (order == null)
-            {
-                return NotFound("Order not found.");
-            }
+            if (order == null) return NotFound("Order not found.");
 
-            if (order.OrdersProducts != null && order.OrdersProducts.Any())
-            {
-                context.OrdersProducts.RemoveRange(order.OrdersProducts); // Remove associated products
-            }
+            if (order.OrdersProducts?.Any() == true)
+                context.OrdersProducts.RemoveRange(order.OrdersProducts);
 
-            context.Orders.Remove(order); // Remove the order itself
-
-            try
-            {
-                await context.SaveChangesAsync(); // Persist the changes
-            }
-            catch (Exception ex)
-            {
-                // Log or handle the exception
-                return StatusCode(500, "Error deleting the order. Please try again later.");
-            }
+            context.Orders.Remove(order);
+            await context.SaveChangesAsync();
 
             TempData["SuccessMessage"] = "Order deleted successfully!";
             return RedirectToAction(nameof(Index));
         }
 
-        // View the details of an order, including all associated products
         [HttpGet]
         public async Task<IActionResult> Details(int id)
         {
@@ -309,10 +264,7 @@ namespace SalesOrders.Controllers
                 .ThenInclude(op => op.Product)
                 .FirstOrDefaultAsync(o => o.Id == id);
 
-            if (order == null)
-            {
-                return NotFound("Order not found.");
-            }
+            if (order == null) return NotFound("Order not found.");
 
             var orderDto = new OrdersDto
             {

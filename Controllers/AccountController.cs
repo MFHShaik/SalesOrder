@@ -26,7 +26,7 @@ public class AccountController : Controller
     [AllowAnonymous]
     public async Task<IActionResult> Login(LoginDto model, string returnUrl = null)
     {
-        if (!ModelState.IsValid)
+        if (ModelState.IsValid)
         {
             var result = await _signInManager.PasswordSignInAsync(model.Username, model.Password, false, lockoutOnFailure: false);
 

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace SalesOrders.Controllers
 {
+    [Authorize]
     [ApiController]
     [Route("api/[controller]")]
     public class OrdersApiController : ControllerBase
@@ -20,7 +21,6 @@ namespace SalesOrders.Controllers
         }
 
         // GET: api/OrdersApi/{orderNumber}
-        [AllowAnonymous]
         [HttpGet("{orderNumber}")]
         public async Task<IActionResult> GetOrderDetails(int orderNumber)
         {

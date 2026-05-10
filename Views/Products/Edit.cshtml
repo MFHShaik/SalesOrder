@@ -29,12 +29,8 @@
 
         <div class="form-group mb-3">
             <label asp-for="ProductType" class="form-label">Product Type</label>
-            <select asp-for="ProductType" class="form-control">
+            <select asp-for="ProductType" class="form-control" asp-items="@(new SelectList(ViewBag.ProductTypes))">
                 <option value="">Select Type</option>
-                <option value="Apparel">Apparel</option>
-                <option value="Parts">Parts</option>
-                <option value="Equipment">Equipment</option>
-                <option value="Motor">Motor</option>
             </select>
             <span asp-validation-for="ProductType" class="text-danger"></span>
         </div>
